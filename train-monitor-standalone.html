@@ -21,7 +21,7 @@
 <body>
     <div id="root"></div>
     <script type="text/babel">
-const { useState, useEffect } = React;
+const { useState, useEffect, useRef } = React;
 
 const Battery = ({ className, size = 24 }) => (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" 
@@ -99,18 +99,36 @@ const CANBusTrainMonitor = () => {
   const [canConnected, setCanConnected] = useState(false);
   const [wsConnection, setWsConnection] = useState(null);
 
+  const wsRef = useRef(null);
+  const isRunningRef = useRef(isRunning);
+  const speedRef = useRef(speed);
+  const batteryLevelRef = useRef(batteryLevel);
+  const canConnectedRef = useRef(canConnected);
+
   useEffect(() => {
+    isRunningRef.current = isRunning;
+    speedRef.current = speed;
+    batteryLevelRef.current = batteryLevel;
+    canConnectedRef.current = canConnected;
+  }, [isRunning, speed, batteryLevel, canConnected]);
+
+  useEffect(() => {
+    let isMounted = true;
+
     const connectToCAN = () => {
       try {
         const ws = new WebSocket('ws://localhost:8080');
+        wsRef.current = ws;
         
         ws.onopen = () => {
+          if (!isMounted) return;
           console.log('Connected to CAN interface');
           setCanConnected(true);
           setWsConnection(ws);
         };
         
         ws.onmessage = (event) => {
+          if (!isMounted) return;
           try {
             const canMessage = JSON.parse(event.data);
             parseCANMessage(canMessage);
@@ -120,11 +138,16 @@ const CANBusTrainMonitor = () => {
         };
         
         ws.onerror = (error) => {
+          if (!isMounted) return;
           console.error('WebSocket error:', error);
           setCanConnected(false);
         };
         
         ws.onclose = () => {
+          if (wsRef.current === ws) {
+            wsRef.current = null;
+          }
+          if (!isMounted) return;
           console.log('Disconnected from CAN interface');
           setCanConnected(false);
           setWsConnection(null);
@@ -138,8 +161,10 @@ const CANBusTrainMonitor = () => {
     connectToCAN();
 
     return () => {
-      if (wsConnection) {
-        wsConnection.close();
+      isMounted = false;
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
       }
     };
   }, []);
@@ -179,19 +204,20 @@ const CANBusTrainMonitor = () => {
   };
 
   const parseSignal = (data, startBit, length, factor, offset) => {
+    if (length <= 0) return offset;
     const byteIndex = Math.floor(startBit / 8);
     const bitOffset = startBit % 8;
-    let value = 0;
+    let value = BigInt(0);
     
     const bytesNeeded = Math.ceil((bitOffset + length) / 8);
     for (let i = 0; i < bytesNeeded && (byteIndex + i) < data.length; i++) {
-      value |= (data[byteIndex + i] << (i * 8));
+      value |= BigInt(data[byteIndex + i] & 0xFF) << BigInt(i * 8);
     }
     
-    const mask = (1 << length) - 1;
-    value = (value >> bitOffset) & mask;
+    const mask = (BigInt(1) << BigInt(length)) - BigInt(1);
+    value = (value >> BigInt(bitOffset)) & mask;
     
-    return (value * factor) + offset;
+    return (Number(value) * factor) + offset;
   };
 
   useEffect(() => {
@@ -374,11 +400,13 @@ const CANBusTrainMonitor = () => {
     let progress = 0;
 
     const animateTrain = () => {
-      if (!isRunning || speed === 0) {
+      const currentSpeed = speedRef.current;
+      const currentBatteryLevel = batteryLevelRef.current;
+      if ((!isRunningRef.current && !canConnectedRef.current) || currentSpeed <= 0) {
         return;
       }
 
-      const progressIncrement = speed / 120000; // tuned so the marker eases along the route
+      const progressIncrement = currentSpeed / 120000; // tuned so the marker eases along the route
       progress += progressIncrement;
 
       if (progress >= 1) {
@@ -393,8 +421,8 @@ const CANBusTrainMonitor = () => {
       const lng = start[1] + (end[1] - start[1]) * progress;
 
       trainMarker.setLatLng([lat, lng]);
-      trainMarker.setIcon(createTrainIcon(batteryLevel));
-      trainMarker.setPopupContent(`<b>Train Position</b><br>Speed: ${speed.toFixed(1)} km/h<br>Battery: ${batteryLevel.toFixed(1)}%`);
+      trainMarker.setIcon(createTrainIcon(currentBatteryLevel));
+      trainMarker.setPopupContent(`<b>Train Position</b><br>Speed: ${currentSpeed.toFixed(1)} km/h<br>Battery: ${currentBatteryLevel.toFixed(1)}%`);
 
       positionMarker.setLatLng([lat, lng]);
 

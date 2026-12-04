@@ -15,10 +15,41 @@ import webbrowser
 import os
 from pathlib import Path
 
-HTTP_PORT = 3000
-WEBSOCKET_PORT = 8080
-CAN_INTERFACE = 'vcan0'  # Change to your CAN interface
-AUTO_OPEN_BROWSER = True
+def _parse_bool_env(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    normalized = raw.strip().lower()
+    if normalized in ("1", "true", "yes", "on"):
+        return True
+    if normalized in ("0", "false", "no", "off", ""):
+        return False
+    return default
+
+
+def _parse_int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    return int(raw.strip())
+
+
+def load_config():
+    return {
+        'http_port': _parse_int_env('HTTP_PORT', 3000),
+        'websocket_port': _parse_int_env('WEBSOCKET_PORT', 8080),
+        'websocket_host': os.environ.get('WEBSOCKET_HOST', '').strip() or '127.0.0.1',
+        'can_interface': os.environ.get('CAN_INTERFACE', '').strip() or 'vcan0',
+        'auto_open_browser': _parse_bool_env('AUTO_OPEN_BROWSER', True),
+    }
+
+
+_config = load_config()
+HTTP_PORT = _config['http_port']
+WEBSOCKET_PORT = _config['websocket_port']
+WEBSOCKET_HOST = _config['websocket_host']
+CAN_INTERFACE = _config['can_interface']
+AUTO_OPEN_BROWSER = _config['auto_open_browser']
 
 clients = set()
 
@@ -113,8 +144,8 @@ async def start_websocket_server(bus):
     
     asyncio.create_task(can_reader(bus))
 
-    async with websockets.serve(websocket_handler, "localhost", WEBSOCKET_PORT):
-        print(f"✓ WebSocket server running on ws://localhost:{WEBSOCKET_PORT}")
+    async with websockets.serve(websocket_handler, WEBSOCKET_HOST, WEBSOCKET_PORT):
+        print(f"✓ WebSocket server running on ws://{WEBSOCKET_HOST}:{WEBSOCKET_PORT}")
         print(f"✓ Connected to CAN interface: {CAN_INTERFACE}")
         await asyncio.Future()  # Run forever
 
@@ -149,7 +180,7 @@ def main():
     print("\n" + "-"*60)
     print("Server is running!")
     print(f"  → Web Interface: http://localhost:{HTTP_PORT}")
-    print(f"  → WebSocket: ws://localhost:{WEBSOCKET_PORT}")
+    print(f"  → WebSocket: ws://{WEBSOCKET_HOST}:{WEBSOCKET_PORT}")
     print("  → Press Ctrl+C to stop")
     print("-"*60 + "\n")
     
@@ -159,7 +190,7 @@ def main():
     else:
         # No SocketCAN interface; still serve the page and WebSocket.
         async def dummy_server():
-            async with websockets.serve(websocket_handler, "localhost", WEBSOCKET_PORT):
+            async with websockets.serve(websocket_handler, WEBSOCKET_HOST, WEBSOCKET_PORT):
                 print("Running in simulation mode...")
                 await asyncio.Future()
         
