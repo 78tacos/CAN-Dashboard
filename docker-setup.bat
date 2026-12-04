@@ -62,7 +62,7 @@ goto end
 :run
 echo.
 echo Running container...
-docker run -d --name %CONTAINER_NAME% -p 3000:3000 -p 8080:8080 %IMAGE_NAME%
+docker run -d --name %CONTAINER_NAME% -p 3000:3000 -p 8080:8080 -e WEBSOCKET_HOST=0.0.0.0 -e AUTO_OPEN_BROWSER=false %IMAGE_NAME%
 if errorlevel 1 (
     echo [ERROR] Failed to start container
     pause
@@ -85,7 +85,7 @@ if errorlevel 1 (
 echo [OK] Image built
 echo.
 echo Running container...
-docker run -d --name %CONTAINER_NAME% -p 3000:3000 -p 8080:8080 %IMAGE_NAME%
+docker run -d --name %CONTAINER_NAME% -p 3000:3000 -p 8080:8080 -e WEBSOCKET_HOST=0.0.0.0 -e AUTO_OPEN_BROWSER=false %IMAGE_NAME%
 if errorlevel 1 (
     echo [ERROR] Failed to start container
     pause

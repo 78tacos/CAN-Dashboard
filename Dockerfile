@@ -30,5 +30,7 @@ echo ""\n\
 python3 server.py' > /app/start.sh && chmod +x /app/start.sh
 
 ENV PYTHONUNBUFFERED=1
+ENV WEBSOCKET_HOST=0.0.0.0
+ENV AUTO_OPEN_BROWSER=false
 
 CMD ["/app/start.sh"]

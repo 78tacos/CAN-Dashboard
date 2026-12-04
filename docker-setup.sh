@@ -54,6 +54,8 @@ case $choice in
             --name $CONTAINER_NAME \
             -p 3000:3000 \
             -p 8080:8080 \
+            -e WEBSOCKET_HOST=0.0.0.0 \
+            -e AUTO_OPEN_BROWSER=false \
             $IMAGE_NAME
         echo -e "${GREEN}✓ Container started${NC}"
         echo ""
@@ -69,6 +71,8 @@ case $choice in
             --name $CONTAINER_NAME \
             -p 3000:3000 \
             -p 8080:8080 \
+            -e WEBSOCKET_HOST=0.0.0.0 \
+            -e AUTO_OPEN_BROWSER=false \
             $IMAGE_NAME
         echo -e "${GREEN}✓ Container started${NC}"
         echo ""

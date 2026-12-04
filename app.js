@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Battery, Thermometer, Wind, Zap, Gauge } from 'lucide-react';
 
 const CANBusTrainMonitor = () => {
@@ -14,6 +14,7 @@ const CANBusTrainMonitor = () => {
   const [targetSpeed, setTargetSpeed] = useState(0);
   const [canConnected, setCanConnected] = useState(false);
   const [wsConnection, setWsConnection] = useState(null);
+  const wsRef = useRef(null);
 
   const dbcMessages = {
     SPEED: { id: 0x100, signals: { speed: { start: 0, length: 16, factor: 0.1, unit: 'km/h' } } },
@@ -32,17 +33,22 @@ const CANBusTrainMonitor = () => {
   };
 
   useEffect(() => {
+    let isMounted = true;
+
     const connectToCAN = () => {
       try {
         const ws = new WebSocket('ws://localhost:8080');
+        wsRef.current = ws;
         
         ws.onopen = () => {
+          if (!isMounted) return;
           console.log('Connected to CAN interface');
           setCanConnected(true);
           setWsConnection(ws);
         };
         
         ws.onmessage = (event) => {
+          if (!isMounted) return;
           try {
             const canMessage = JSON.parse(event.data);
             parseCANMessage(canMessage);
@@ -52,11 +58,16 @@ const CANBusTrainMonitor = () => {
         };
         
         ws.onerror = (error) => {
+          if (!isMounted) return;
           console.error('WebSocket error:', error);
           setCanConnected(false);
         };
         
         ws.onclose = () => {
+          if (wsRef.current === ws) {
+            wsRef.current = null;
+          }
+          if (!isMounted) return;
           console.log('Disconnected from CAN interface');
           setCanConnected(false);
           setWsConnection(null);
@@ -67,9 +78,13 @@ const CANBusTrainMonitor = () => {
       }
     };
 
+    connectToCAN();
+
     return () => {
-      if (wsConnection) {
-        wsConnection.close();
+      isMounted = false;
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
       }
     };
   }, []);
@@ -104,37 +119,37 @@ const CANBusTrainMonitor = () => {
   };
 
   const parseSignal = (data, startBit, length, factor, offset) => {
+    if (length <= 0) return offset;
     const byteIndex = Math.floor(startBit / 8);
     const bitOffset = startBit % 8;
-    let value = 0;
+    let value = BigInt(0);
     
-    // Little-endian; bits that cross a byte boundary are not fully handled.
     const bytesNeeded = Math.ceil((bitOffset + length) / 8);
     for (let i = 0; i < bytesNeeded && (byteIndex + i) < data.length; i++) {
-      value |= (data[byteIndex + i] << (i * 8));
+      value |= BigInt(data[byteIndex + i] & 0xFF) << BigInt(i * 8);
     }
     
-    const mask = (1 << length) - 1;
-    value = (value >> bitOffset) & mask;
+    const mask = (BigInt(1) << BigInt(length)) - BigInt(1);
+    value = (value >> BigInt(bitOffset)) & mask;
     
-    return (value * factor) + offset;
+    return (Number(value) * factor) + offset;
   };
 
   const encodeSignal = (value, startBit, length, factor, offset) => {
-    const rawValue = Math.round((value - offset) / factor);
+    const data = new Array(8).fill(0);
+    if (length <= 0) return data;
+
+    const rawValue = BigInt(Math.round((value - offset) / factor));
     const byteIndex = Math.floor(startBit / 8);
     const bitOffset = startBit % 8;
-    const data = new Array(8).fill(0);
     
-    // Same little-endian simplification as parseSignal.
-    const mask = (1 << length) - 1;
+    const mask = (BigInt(1) << BigInt(length)) - BigInt(1);
     const maskedValue = rawValue & mask;
+    const shiftedValue = maskedValue << BigInt(bitOffset);
+    const bytesNeeded = Math.ceil((bitOffset + length) / 8);
     
-    for (let i = 0; i < 8; i++) {
-      if (byteIndex + Math.floor((bitOffset + i * 8) / 8) < 8) {
-        data[byteIndex + Math.floor(i / 8)] |= 
-          ((maskedValue >> i) & 0xFF) << (bitOffset);
-      }
+    for (let b = 0; b < bytesNeeded && (byteIndex + b) < data.length; b++) {
+      data[byteIndex + b] |= Number((shiftedValue >> BigInt(b * 8)) & BigInt(0xFF));
     }
     
     return data;
