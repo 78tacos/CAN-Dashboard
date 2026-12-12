@@ -52,8 +52,8 @@ case $choice in
         echo -e "${YELLOW}Running container...${NC}"
         docker run -d \
             --name $CONTAINER_NAME \
-            -p 3000:3000 \
-            -p 8080:8080 \
+            -p 127.0.0.1:3000:3000 \
+            -p 127.0.0.1:8080:8080 \
             -e WEBSOCKET_HOST=0.0.0.0 \
             -e AUTO_OPEN_BROWSER=false \
             $IMAGE_NAME
@@ -69,8 +69,8 @@ case $choice in
         echo -e "${YELLOW}Running container...${NC}"
         docker run -d \
             --name $CONTAINER_NAME \
-            -p 3000:3000 \
-            -p 8080:8080 \
+            -p 127.0.0.1:3000:3000 \
+            -p 127.0.0.1:8080:8080 \
             -e WEBSOCKET_HOST=0.0.0.0 \
             -e AUTO_OPEN_BROWSER=false \
             $IMAGE_NAME

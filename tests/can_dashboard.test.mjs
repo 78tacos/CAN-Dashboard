@@ -321,6 +321,54 @@ describe("Issue #3: Map train animation refs and WebSocket unmount cleanup", () 
       assert.equal(harness.mapCalls.removed, true);
     });
 
+    it(`${label}: stops map animation after stopping simulation even when WebSocket is connected`, () => {
+      const harness = createHarness(src, [
+        "setIsRunning",
+        "setSpeed",
+        "setBatteryLevel",
+      ]);
+      const first = harness.render();
+
+      const animTimer = harness.intervals.find((t) => t.ms === 50);
+      assert.ok(animTimer, "expected 50ms animation interval");
+
+      // WebSocket connects to server.py in simulation mode (no 0x100 CAN frames sent)
+      const ws = harness.sockets[0];
+      ws.onopen();
+      harness.render();
+
+      // Start simulation and advance marker
+      first.setIsRunning(true);
+      first.setSpeed(65);
+      first.setBatteryLevel(80);
+      harness.render();
+      animTimer.fn();
+      assert.equal(harness.mapCalls.trainLatLngs.length, 1);
+
+      // Stop simulation while socket remains open and speed remains 65 -> must NOT keep moving
+      harness.latest.setIsRunning(false);
+      harness.render();
+      animTimer.fn();
+      animTimer.fn();
+      assert.equal(harness.mapCalls.trainLatLngs.length, 1);
+
+      // Real 0x100 CAN speed frame resumes live movement
+      ws.onmessage({ data: JSON.stringify({ id: 0x100, data: [0x20, 0x03, 0, 0, 0, 0, 0, 0] }) });
+      harness.render();
+      animTimer.fn();
+      assert.equal(harness.mapCalls.trainLatLngs.length, 2);
+
+      // Starting and stopping simulation clears live CAN flag so Stop still halts movement
+      harness.latest.setIsRunning(true);
+      harness.render();
+      harness.latest.setIsRunning(false);
+      harness.render();
+      animTimer.fn();
+      assert.equal(harness.mapCalls.trainLatLngs.length, 2);
+
+      harness.unmount();
+    });
+
     it(`${label}: closes active WebSocket on unmount (both after open and while connecting)`, () => {
       // Case 1: unmounted after onopen
       const h1 = createHarness(src, []);

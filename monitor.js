@@ -81,6 +81,7 @@ const CANBusTrainMonitor = () => {
   const speedRef = useRef(speed);
   const batteryLevelRef = useRef(batteryLevel);
   const canConnectedRef = useRef(canConnected);
+  const hasLiveCanSpeedRef = useRef(false);
 
   useEffect(() => {
     isRunningRef.current = isRunning;
@@ -117,6 +118,7 @@ const CANBusTrainMonitor = () => {
         ws.onerror = (error) => {
           if (!isMounted) return;
           console.error('WebSocket error:', error);
+          hasLiveCanSpeedRef.current = false;
           setCanConnected(false);
         };
         
@@ -126,6 +128,7 @@ const CANBusTrainMonitor = () => {
           }
           if (!isMounted) return;
           console.log('Disconnected from CAN interface');
+          hasLiveCanSpeedRef.current = false;
           setCanConnected(false);
           setWsConnection(null);
         };
@@ -152,6 +155,7 @@ const CANBusTrainMonitor = () => {
     switch(id) {
       case 0x100:
         const speedVal = parseSignal(data, 0, 16, 0.1, 0);
+        hasLiveCanSpeedRef.current = true;
         setSpeed(speedVal);
         setTargetSpeed(speedVal); // keep the slider aligned with the bus speed
         break;
@@ -199,6 +203,7 @@ const CANBusTrainMonitor = () => {
 
   useEffect(() => {
     if (!isRunning) return;
+    hasLiveCanSpeedRef.current = false;
 
     const interval = setInterval(() => {
       if (batteryLevel <= 0) {
@@ -379,7 +384,8 @@ const CANBusTrainMonitor = () => {
     const animateTrain = () => {
       const currentSpeed = speedRef.current;
       const currentBatteryLevel = batteryLevelRef.current;
-      if ((!isRunningRef.current && !canConnectedRef.current) || currentSpeed <= 0) {
+      const liveCanActive = canConnectedRef.current && hasLiveCanSpeedRef.current;
+      if ((!isRunningRef.current && !liveCanActive) || currentSpeed <= 0) {
         return;
       }
 

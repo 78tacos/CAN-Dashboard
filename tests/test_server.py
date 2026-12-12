@@ -24,9 +24,12 @@ def _import_server_with_env(env_overrides):
         k: v
         for k, v in os.environ.items()
         if k not in {
+            "HTTP_HOST",
             "HTTP_PORT",
             "WEBSOCKET_PORT",
             "WEBSOCKET_HOST",
+            "WEBSOCKET_ALLOWED_ORIGINS",
+            "ALLOW_CAN_TX",
             "CAN_INTERFACE",
             "AUTO_OPEN_BROWSER",
         }
@@ -48,15 +51,20 @@ def _import_server_with_env(env_overrides):
 class ServerConfigTests(unittest.TestCase):
     def test_defaults_when_env_unset(self):
         server, _, _ = _import_server_with_env({})
+        self.assertEqual(server.HTTP_HOST, "127.0.0.1")
         self.assertEqual(server.HTTP_PORT, 3000)
         self.assertEqual(server.WEBSOCKET_PORT, 8080)
         self.assertEqual(server.WEBSOCKET_HOST, "127.0.0.1")
+        self.assertTrue(server.ALLOW_CAN_TX)
+        self.assertIn("http://localhost:3000", server.WEBSOCKET_ALLOWED_ORIGINS)
+        self.assertIn("http://127.0.0.1:3000", server.WEBSOCKET_ALLOWED_ORIGINS)
         self.assertEqual(server.CAN_INTERFACE, "vcan0")
         self.assertTrue(server.AUTO_OPEN_BROWSER)
 
     def test_reads_all_environment_overrides(self):
         server, _, _ = _import_server_with_env(
             {
+                "HTTP_HOST": "0.0.0.0",
                 "HTTP_PORT": "4100",
                 "WEBSOCKET_PORT": "9090",
                 "WEBSOCKET_HOST": "0.0.0.0",
@@ -64,9 +72,13 @@ class ServerConfigTests(unittest.TestCase):
                 "AUTO_OPEN_BROWSER": "false",
             }
         )
+        self.assertEqual(server.HTTP_HOST, "0.0.0.0")
         self.assertEqual(server.HTTP_PORT, 4100)
         self.assertEqual(server.WEBSOCKET_PORT, 9090)
         self.assertEqual(server.WEBSOCKET_HOST, "0.0.0.0")
+        # Non-loopback WEBSOCKET_HOST defaults ALLOW_CAN_TX to False unless opted in.
+        self.assertFalse(server.ALLOW_CAN_TX)
+        self.assertIn("http://localhost:4100", server.WEBSOCKET_ALLOWED_ORIGINS)
         self.assertEqual(server.CAN_INTERFACE, "can0")
         self.assertFalse(server.AUTO_OPEN_BROWSER)
 
@@ -78,7 +90,7 @@ class ServerConfigTests(unittest.TestCase):
             server, _, _ = _import_server_with_env({"AUTO_OPEN_BROWSER": falsy})
             self.assertFalse(server.AUTO_OPEN_BROWSER, msg=f"expected False for {falsy!r}")
 
-    def test_start_websocket_server_binds_configured_host_and_port(self):
+    def test_start_websocket_server_binds_configured_host_port_and_origins(self):
         server, fake_websockets, _ = _import_server_with_env(
             {
                 "WEBSOCKET_HOST": "0.0.0.0",
@@ -96,8 +108,8 @@ class ServerConfigTests(unittest.TestCase):
             async def __aexit__(self, exc_type, exc, tb):
                 return False
 
-        def _fake_serve(handler, host, port):
-            serve_calls.append((handler, host, port))
+        def _fake_serve(handler, host, port, **kwargs):
+            serve_calls.append((handler, host, port, kwargs))
             return _StopServe()
 
         fake_websockets.serve.side_effect = _fake_serve
@@ -109,7 +121,8 @@ class ServerConfigTests(unittest.TestCase):
 
         asyncio.run(_run())
         self.assertEqual(len(serve_calls), 1)
-        self.assertEqual(serve_calls[0][1:], ("0.0.0.0", 9123))
+        self.assertEqual(serve_calls[0][1:3], ("0.0.0.0", 9123))
+        self.assertEqual(serve_calls[0][3].get("origins"), server.WEBSOCKET_ALLOWED_ORIGINS)
 
     def test_simulation_mode_binds_configured_host_and_respects_auto_open_false(self):
         server, fake_websockets, fake_can = _import_server_with_env(
@@ -132,8 +145,8 @@ class ServerConfigTests(unittest.TestCase):
             async def __aexit__(self, exc_type, exc, tb):
                 return False
 
-        def _fake_serve(handler, host, port):
-            serve_calls.append((handler, host, port))
+        def _fake_serve(handler, host, port, **kwargs):
+            serve_calls.append((handler, host, port, kwargs))
             return _StopServe()
 
         fake_websockets.serve.side_effect = _fake_serve
@@ -147,19 +160,68 @@ class ServerConfigTests(unittest.TestCase):
 
         fake_can.interface.Bus.assert_called_once_with(channel="can9", interface="socketcan")
         self.assertEqual(len(serve_calls), 1)
-        self.assertEqual(serve_calls[0][1:], ("0.0.0.0", 8099))
+        self.assertEqual(serve_calls[0][1:3], ("0.0.0.0", 8099))
+        self.assertIn("http://localhost:3050", serve_calls[0][3].get("origins"))
 
-    def test_docker_files_configure_websocket_host_and_auto_open(self):
+    def test_websocket_handler_blocks_tx_on_non_loopback_unless_enabled(self):
+        class _FakeWS:
+            def __init__(self, messages):
+                self._messages = list(messages)
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                if not self._messages:
+                    raise StopAsyncIteration
+                return self._messages.pop(0)
+
+        # Default on 0.0.0.0 -> ALLOW_CAN_TX is False -> bus.send must not be called
+        server, _, _ = _import_server_with_env({"WEBSOCKET_HOST": "0.0.0.0"})
+        fake_bus = mock.MagicMock()
+        server.bus = fake_bus
+        ws = _FakeWS(['{"id": 256, "data": [1, 2, 3]}'])
+        asyncio.run(server.websocket_handler(ws))
+        fake_bus.send.assert_not_called()
+
+        # Loopback -> ALLOW_CAN_TX is True -> valid frame sent, invalid frames rejected
+        server_local, _, fake_can = _import_server_with_env({"WEBSOCKET_HOST": "127.0.0.1"})
+        fake_bus2 = mock.MagicMock()
+        server_local.bus = fake_bus2
+        ws2 = _FakeWS(
+            [
+                '{"id": 256, "data": [1, 2, 3]}',
+                '{"id": 999999, "data": [1]}',
+                '{"id": 256, "data": [300]}',
+                '{"id": 256, "data": [1,2,3,4,5,6,7,8,9]}',
+            ]
+        )
+        asyncio.run(server_local.websocket_handler(ws2))
+        fake_can.Message.assert_called_once_with(
+            arbitration_id=256,
+            data=[1, 2, 3],
+            is_extended_id=False,
+        )
+        fake_bus2.send.assert_called_once()
+
+    def test_docker_files_bind_host_ports_to_loopback_and_configure_env(self):
         dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
         compose = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
         setup_sh = (REPO_ROOT / "docker-setup.sh").read_text(encoding="utf-8")
         setup_bat = (REPO_ROOT / "docker-setup.bat").read_text(encoding="utf-8")
 
+        self.assertIn("ENV HTTP_HOST=0.0.0.0", dockerfile)
         self.assertIn("ENV WEBSOCKET_HOST=0.0.0.0", dockerfile)
         self.assertIn("ENV AUTO_OPEN_BROWSER=false", dockerfile)
         self.assertIn("WEBSOCKET_HOST=127.0.0.1", compose)
-        self.assertIn("WEBSOCKET_HOST=0.0.0.0", setup_sh)
-        self.assertIn("WEBSOCKET_HOST=0.0.0.0", setup_bat)
+        self.assertIn("HTTP_HOST=127.0.0.1", compose)
+        self.assertIn("127.0.0.1:8080:8080", compose)
+        self.assertIn("-p 127.0.0.1:3000:3000", setup_sh)
+        self.assertIn("-p 127.0.0.1:8080:8080", setup_sh)
+        self.assertNotIn("-p 8080:8080", setup_sh)
+        self.assertIn("-p 127.0.0.1:3000:3000", setup_bat)
+        self.assertIn("-p 127.0.0.1:8080:8080", setup_bat)
+        self.assertNotIn("-p 8080:8080", setup_bat)
 
 
 if __name__ == "__main__":
