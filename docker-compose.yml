@@ -5,8 +5,8 @@ services:
     build: .
     container_name: can-train-monitor
     ports:
-      - "3000:3000"
-      - "8080:8080"
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:8080:8080"
     # Privileged mode required for CAN interface access
     privileged: true
     # Network mode host for direct access to host's CAN interfaces (Linux)
@@ -14,6 +14,7 @@ services:
     volumes:
       - ./logs:/app/logs
     environment:
+      - HTTP_HOST=127.0.0.1
       - HTTP_PORT=3000
       - WEBSOCKET_PORT=8080
       - WEBSOCKET_HOST=127.0.0.1
