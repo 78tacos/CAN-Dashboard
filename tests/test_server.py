@@ -223,6 +223,40 @@ class ServerConfigTests(unittest.TestCase):
         self.assertIn("-p 127.0.0.1:8080:8080", setup_bat)
         self.assertNotIn("-p 8080:8080", setup_bat)
 
+    def test_standalone_bridge_validates_frames_and_origins(self):
+        fake_can = types.ModuleType("can")
+        fake_can.interface = types.SimpleNamespace(Bus=mock.MagicMock())
+        fake_can.Message = mock.MagicMock(side_effect=lambda **kw: kw)
+        fake_ws = types.ModuleType("websockets")
+        fake_ws.exceptions = types.SimpleNamespace(ConnectionClosed=Exception)
+        fake_ws.serve = mock.MagicMock()
+
+        spec = importlib.util.spec_from_file_location(
+            "can_websocket_bridge_test", REPO_ROOT / "can_websocket_bridge.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(sys.modules, {"can": fake_can, "websockets": fake_ws}):
+            spec.loader.exec_module(mod)
+
+        fake_can.interface.Bus.assert_not_called()
+        msg = mod.parse_can_tx_message('{"id": 256, "data": [1, 2, 255]}')
+        self.assertEqual(msg, {"arbitration_id": 256, "data": [1, 2, 255], "is_extended_id": False})
+        for bad in (
+            '[]',
+            '{"id": true, "data": [1]}',
+            '{"id": 2048, "data": [1]}',
+            '{"id": 256, "data": [300]}',
+            '{"id": 256, "data": [1,2,3,4,5,6,7,8,9]}',
+            '{"id": 256, "data": [true]}',
+        ):
+            with self.assertRaises(ValueError):
+                mod.parse_can_tx_message(bad)
+
+        origins = mod._parse_allowed_origins()
+        self.assertIn("http://localhost:3000", origins)
+        self.assertIn(None, origins)
+        self.assertNotIn("*", origins)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -180,11 +180,15 @@ async def websocket_handler(websocket):
         print(f"✗ WebSocket client disconnected (Total: {len(clients)})")
 
 
+class _ReusableTCPServer(socketserver.TCPServer):
+    allow_reuse_address = True
+
+
 def start_http_server():
     """Start HTTP server in a separate thread"""
     handler = CORSHTTPRequestHandler
     
-    with socketserver.TCPServer((HTTP_HOST, HTTP_PORT), handler) as httpd:
+    with _ReusableTCPServer((HTTP_HOST, HTTP_PORT), handler) as httpd:
         print(f"✓ HTTP Server running on http://{HTTP_HOST}:{HTTP_PORT}")
         httpd.serve_forever()
 
