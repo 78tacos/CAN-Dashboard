@@ -167,7 +167,7 @@ const CANBusTrainMonitor = () => {
       const consumption = (speed / 100) * 150; // Max 150 kW
       setPowerConsumption(consumption);
 
-      const calc_current = consumption / (voltage / 1000);
+      const calc_current = voltage > 0 ? consumption / (voltage / 1000) : 0;
       setCurrent(calc_current);
 
       setBatteryLevel(prev => Math.max(0, prev - consumption * 0.001));

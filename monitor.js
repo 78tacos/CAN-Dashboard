@@ -227,7 +227,7 @@ const CANBusTrainMonitor = () => {
       const consumption = (speed / 120) * 150; // 120 km/h maps to 150 kW
       setPowerConsumption(consumption);
 
-      const calc_current = (consumption * 1000) / voltage; // kW to W
+      const calc_current = voltage > 0 ? (consumption * 1000) / voltage : 0; // kW to W
       setCurrent(calc_current);
 
       const timeInterval = 0.1 / 3600; // 100ms in hours
